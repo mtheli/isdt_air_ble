@@ -22,7 +22,9 @@ if str(CUSTOM_COMPONENTS) not in sys.path:
 # runtime into a plain ``import isdt_air_ble.parser``. Register the package
 # by hand with only its ``__path__`` set, so submodules like ``const`` and
 # ``parser`` resolve and their relative imports work, while ``__init__.py``
-# is never executed. Modules under test must stay free of HA imports.
+# is never executed. Modules under test must stay free of HA imports;
+# tests that need ``__init__.py`` load it explicitly (see
+# test_cell_sensor_enabling.py).
 if "isdt_air_ble" not in sys.modules:
     package = types.ModuleType("isdt_air_ble")
     package.__path__ = [str(CUSTOM_COMPONENTS / "isdt_air_ble")]
