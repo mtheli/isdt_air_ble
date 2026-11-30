@@ -138,7 +138,7 @@ Other BLE-enabled ISDT devices using the same protocol may also work. The integr
 | Charging Since | Timestamp | Charge start time (live-updating) |
 | Battery Type | Text | Detected chemistry (LiPo, NiMH, LiFe, etc.) |
 | Internal Resistance | mOhm | Battery internal resistance |
-| Cell 1–16 Voltage | Voltage (V) | Individual cell voltages, with the cell's internal resistance as attribute (Air 8, K2 Air, K4 only) |
+| Cell 1–16 Voltage | Voltage (V) | Individual cell voltages with the cell's internal resistance as attribute, on the balance chargers (Air 8, K2 Air, K4) |
 | Charge Current Setting | Current (A), diagnostic | Charge current set for the slot, as the charger reports it; 0 = automatic (C4 Air only) |
 | Cut-off Setting | mV, diagnostic | Full-charge cut-off set for the slot, raw (the -dV delta for NiMH/NiCd); 0 = default for the chemistry (C4 Air only) |
 | Capacity Limit Setting | mAh, diagnostic | Capacity limit set for the slot, 0 = no limit (C4 Air only) |

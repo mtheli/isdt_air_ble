@@ -201,6 +201,13 @@ BALANCE_CHARGER_MODELS = frozenset({"Air 8", "K2 Air", "K4"})
 # duration and battery type, so state 0 alone decides that the slot is empty.
 CAMERA_CHARGER_MODELS = frozenset({"NP2 Air", "LP2 Air"})
 
+# Chargers that send an all-zero ElectricResp cell list: the round-cell
+# chargers (one cell per slot, voltage in output_voltage) and the camera
+# chargers. Verified on C4 Air captures, the others by their slot layout.
+NO_CELL_DATA_MODELS = frozenset(
+    {"C4 Air", "C4 EVO", "A4 Air", "A8 Air"}
+) | CAMERA_CHARGER_MODELS
+
 CAMERA_WORK_STATE_MAP = {
     0: "empty",
     19: "charging",
@@ -334,11 +341,22 @@ def get_channel_count(model: str) -> int:
 
 
 def supports_cell_voltages(model: str) -> bool:
-    """Whether a charger reports per-cell voltages.
+    """Whether a charger can report per-cell voltages.
 
-    Only the LiPo balance chargers fill the cell list of ElectricResp. The
-    round-cell and camera chargers send the list too, but all zeros (every
-    C4 Air capture), and the slot voltage is in output_voltage only.
+    The round-cell and camera chargers send the ElectricResp cell list,
+    but all zeros (every C4 Air capture), and the slot voltage is in
+    output_voltage only. Other models keep the cell sensors: the balance
+    chargers fill the list, and for models without a capture yet (X16,
+    608PD, …) there is no evidence either way.
+    """
+    return model not in NO_CELL_DATA_MODELS
+
+
+def cell_voltages_enabled_by_default(model: str) -> bool:
+    """Cell sensors are enabled by default where the card needs them.
+
+    The pack tile of the balance chargers is built from the cell sensors.
+    Models without confirmed cell data keep them disabled by default.
     """
     return model in BALANCE_CHARGER_MODELS
 
@@ -402,6 +420,15 @@ def charge_session_action(
 _CHANNEL_UID_RE = re.compile(r"ch(\d+)_(.+)$")
 _SLOT_UID_RE = re.compile(r"slot(\d+)_")
 _CELL_KEY_RE = re.compile(r"cell\d+$")
+
+
+def is_cell_voltage_unique_id(unique_id: str, address: str) -> bool:
+    """Whether a unique_id belongs to a per-cell voltage sensor."""
+    prefix = f"{address}_"
+    if not unique_id.startswith(prefix):
+        return False
+    m = _CHANNEL_UID_RE.match(unique_id[len(prefix):])
+    return bool(m and _CELL_KEY_RE.fullmatch(m.group(2)))
 
 
 def is_stale_charger_unique_id(
@@ -627,6 +654,10 @@ def model_id_from_mfg_data(mfr_data: bytes | None) -> str | None:
     return mfr_data[2:6].hex()
 
 
+# Embedded advertisement names the digit-letter rule below cannot map.
+_ADV_NAME_ALIASES = {"Air8": "Air 8"}
+
+
 def detect_model_from_mfg_data(mfr_data: bytes | None) -> str | None:
     """Best-effort device-model detection from ISDT BLE manufacturer data.
 
@@ -662,4 +693,5 @@ def detect_model_from_mfg_data(mfr_data: bytes | None) -> str | None:
         return None
     # ISDT joins the model line and the product suffix without a space
     # ("K2Air"), but the integration uses spaced names ("K2 Air").
+    name = _ADV_NAME_ALIASES.get(name, name)
     return re.sub(r"(\d)([A-Za-z])", r"\1 \2", name)

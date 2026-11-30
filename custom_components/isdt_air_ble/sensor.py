@@ -33,6 +33,7 @@ from .const import (
     charge_session_action,
     get_port_count,
     get_port_labels,
+    cell_voltages_enabled_by_default,
     supports_cell_voltages,
     supports_charge_settings,
     supports_energy,
@@ -190,7 +191,7 @@ def _setup_charger_sensors(coordinator, entities):
                 ]
             )
 
-        # Per-cell voltages only on the balance chargers
+        # No per-cell voltages on round-cell and camera chargers
         if supports_cell_voltages(coordinator.model):
             for cell_idx in range(16):
                 entities.append(
@@ -523,6 +524,9 @@ class ISDTC4CellVoltageSensor(ISDTC4AirSensorBase):
             slot=slot,
         )
         self._cell_index = cell_index
+        self._attr_entity_registry_enabled_default = (
+            cell_voltages_enabled_by_default(coordinator.model)
+        )
 
     @property
     def native_value(self):

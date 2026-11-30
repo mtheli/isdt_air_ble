@@ -33,6 +33,8 @@ from .const import (
     model_id_from_mfg_data,
     get_channel_count,
     get_device_type,
+    cell_voltages_enabled_by_default,
+    is_cell_voltage_unique_id,
     is_stale_charger_unique_id,
     is_sub_device_identifier,
     should_inherit_area,
@@ -312,9 +314,15 @@ def _async_cleanup_stale_registry(
 
     Before a device's model was known — or supported at all — setup fell
     back to a generic 6-channel charger profile and registered entities
-    (notably the disabled-by-default cell-voltage sensors) that the real
-    device never provides. Entity-registry entries outlive the code that
-    created them, so prune anything the current model cannot have.
+    (notably the cell-voltage sensors) that the real device never provides.
+    Entity-registry entries outlive the code that created them, so prune
+    anything the current model cannot have.
+
+    Cell-voltage sensors of the balance chargers were disabled by default
+    before v0.16.2, and a new default never reaches an existing registry
+    entry. Entries the integration disabled are enabled here, before the
+    platforms load; entries the user disabled stay disabled. HA reloads
+    the entry once afterwards because disabled_by changed.
 
     This also applies to adapters: a Power 200 added before its model was
     supported went through the same charger fallback, so charger-style
@@ -339,6 +347,13 @@ def _async_cleanup_stale_registry(
                 model,
             )
             ent_reg.async_remove(entity.entity_id)
+        elif (
+            entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+            and cell_voltages_enabled_by_default(model)
+            and is_cell_voltage_unique_id(entity.unique_id, address)
+        ):
+            _LOGGER.debug("Enabling cell voltage entity %s", entity.entity_id)
+            ent_reg.async_update_entity(entity.entity_id, disabled_by=None)
 
     # Slot sub-devices beyond the model's slot count (their entities were
     # just removed above, but empty devices linger in the registry).
