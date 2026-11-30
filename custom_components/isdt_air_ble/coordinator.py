@@ -190,6 +190,8 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
     _capture: CaptureRecorder | None = None
     # Last HardwareInfoResp, so a capture started later can include it
     _hw_info_raw: bytes | None = None
+    # Set on unload to end a running capture early
+    _capture_stop: asyncio.Event | None = None
 
     def __init__(
         self,
@@ -406,6 +408,8 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_shutdown(self):
         """Called on unload – cancel live task and disconnect."""
         _LOGGER.info("Shutting down ISDT %s coordinator", self.model)
+        if self._capture_stop is not None:
+            self._capture_stop.set()
         if self._unsub_bluetooth:
             self._unsub_bluetooth()
             self._unsub_bluetooth = None
@@ -679,10 +683,17 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         )
         recorder.event("connect", connected=self.connected)
         self._capture = recorder
+        self._capture_stop = asyncio.Event()
         try:
-            await asyncio.sleep(duration)
+            async with asyncio.timeout(duration):
+                await self._capture_stop.wait()
+            # Stopped by unload or shutdown before the time was up
+            recorder.stopped_early = True
+        except TimeoutError:
+            pass
         finally:
             self._capture = None
+            self._capture_stop = None
         recorder.event("done", connected=self.connected)
         return recorder
 

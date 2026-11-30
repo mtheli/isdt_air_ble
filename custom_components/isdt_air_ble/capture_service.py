@@ -15,7 +15,7 @@ from homeassistant.core import (
     ServiceResponse,
     SupportsResponse,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.loader import async_get_integration
 
@@ -86,7 +86,7 @@ def async_register_capture_service(hass: HomeAssistant) -> None:
         coord = _pick_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
         duration: int = call.data[ATTR_DURATION]
         model_slug = _slug(coord.model) or "unknown"
-        label = _slug(call.data[ATTR_LABEL]) or "capture"
+        label = _slug(call.data[ATTR_LABEL])[:40].strip("_") or "capture"
         version = str((await async_get_integration(hass, DOMAIN)).version)
 
         _LOGGER.info(
@@ -107,13 +107,14 @@ def async_register_capture_service(hass: HomeAssistant) -> None:
             "requests": recorder.writes,
             "answers": recorder.notifications,
             "truncated": recorder.truncated,
+            "stopped_early": recorder.stopped_early,
         }
         if recorder.notifications == 0:
             # Device out of range or not connected the whole time: no file
             _LOGGER.info("Capture of %s got no answers, no file written", coord.address)
-            response["status"] = "no_data"
-            response["file"] = None
-            return response
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="capture_no_data"
+            )
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         path = hass.config.path(f"isdt_capture_{model_slug}_{label}_{stamp}.jsonl")
@@ -127,10 +128,11 @@ def async_register_capture_service(hass: HomeAssistant) -> None:
             await hass.async_add_executor_job(_write)
         except OSError as err:
             _LOGGER.warning("Could not write capture to %s: %s", path, err)
-            response["status"] = "write_error"
-            response["file"] = None
-            response["error"] = str(err)
-            return response
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="capture_write_error",
+                translation_placeholders={"path": path, "error": str(err)},
+            ) from err
 
         _LOGGER.info(
             "Capture of %s written to %s (%d requests, %d answers)",

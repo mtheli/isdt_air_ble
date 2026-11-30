@@ -11,6 +11,11 @@ Identifying data is replaced before anything is stored: the Bluetooth
 address, the bind UUID (in BindReq) and the device ID in HardwareInfoResp
 (the serial number on models that report one). The advertisement data
 and all charger values stay in, they are what the capture is for.
+
+Answers follow their request because the live loop has one request in
+flight at a time. Writes sent without waiting for an answer (MASS2 setup
+after a reconnect, user actions) can interleave; an emulator that maps
+each write to the notifications after it may pair those wrongly.
 """
 
 from __future__ import annotations
@@ -61,6 +66,9 @@ def _now() -> str:
 
 def anonymize_hardware_info(data: bytes) -> bytes:
     """Replace the 8-byte device ID of a HardwareInfoResp.
+
+    Applied to every notification: anything that is not a HardwareInfoResp
+    is returned unchanged.
 
     Layout: [0x31]? 0xE1, hw main, hw sub, sw main, sw sub, device ID (8).
     Model names and blank fields in the ID are kept, they identify nothing
@@ -136,6 +144,11 @@ class CaptureRecorder:
             # a request/answer pair so the emulator can answer it too.
             self.write("AF02", bytes([_HARDWARE_INFO_REQ]), note="read at connect")
             self.notify("AF02", hardware_info)
+        # Count only what the device sends during the capture, so a capture
+        # with the device out of range the whole time reads as empty.
+        self.writes = 0
+        self.notifications = 0
+        self.stopped_early = False
 
     def _add(self, kind: str, **fields: Any) -> None:
         if len(self.lines) >= MAX_LINES:
@@ -154,7 +167,7 @@ class CaptureRecorder:
         self._add("write", **fields)
 
     def notify(self, char: str, data: bytes) -> None:
-        data = anonymize_hardware_info(bytes(data)) if char == "AF02" else bytes(data)
+        data = anonymize_hardware_info(bytes(data))
         self.notifications += 1
         self._add("notify", char=char, len=len(data), hex=data.hex(" "))
 

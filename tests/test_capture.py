@@ -105,6 +105,22 @@ def test_hardware_info_read_at_connect_is_included():
     assert bytes.fromhex(lines[2]["hex"].replace(" ", ""))[5:13] == DUMMY_DEVICE_ID
 
 
+def test_hardware_info_seed_is_not_counted():
+    """A capture with the device out of range the whole time must count
+    as empty, even though the hardware info from connect is in the file."""
+    hw = bytes.fromhex("e1 01 00 02 00 43 34 41 69 72 20 20 20".replace(" ", ""))
+    rec = _recorder(hardware_info=hw)
+    assert rec.writes == 0 and rec.notifications == 0
+    assert len(rec.lines) == 3
+
+
+def test_hardware_info_on_af01_is_anonymized_too():
+    framed = bytes([0x31, 0xE1, 1, 0, 2, 0]) + bytes.fromhex("9a4c1e7703b25d10")
+    rec = _recorder()
+    rec.notify("AF01", framed)
+    assert "9a 4c 1e" not in rec.to_jsonl()
+
+
 def test_line_limit():
     rec = _recorder()
     for _ in range(MAX_LINES + 5):
@@ -142,9 +158,18 @@ def test_capture_of_a_fixture_parses_the_same(fixture):
     original = parse_charger_responses(notifies(source), num_channels=channels, model=model)
     captured = parse_charger_responses(notifies(_lines(rec)), num_channels=channels, model=model)
     assert captured == original
-    # Every answer keeps its request in front of it
-    kinds = [r["kind"] for r in _lines(rec) if r["kind"] in ("write", "notify")]
-    assert kinds[0] == "write"
+    # Same order of requests and answers as the source
+    def seq(rows):
+        return [(r["kind"], r["char"], r["hex"]) for r in rows if r["kind"] in ("write", "notify")]
+
+    def norm(rows):
+        # The bind UUID is replaced, so compare BindReq by opcode only
+        return [
+            (k, c, "18" if c == "AF02" and h.startswith("18") else h)
+            for k, c, h in ((k, c, h.replace(" ", "")) for k, c, h in seq(rows))
+        ]
+
+    assert norm(_lines(rec)) == norm(source)
 
 
 # --- coordinator hooks ------------------------------------------------------
@@ -210,7 +235,66 @@ def test_second_capture_is_refused(monkeypatch):
     asyncio.run(run())
 
 
+def test_shutdown_ends_a_running_capture(monkeypatch):
+    async def run():
+        c = _make_coordinator([])
+        monkeypatch.setattr(coord.bluetooth, "async_last_service_info", lambda *a, **k: None)
+        task = asyncio.create_task(c.async_capture(60, "a"))
+        await asyncio.sleep(0)
+        c._capture_stop.set()  # what async_shutdown does first
+        rec = await asyncio.wait_for(task, timeout=1)
+        assert rec.stopped_early
+        assert not c.capture_active
+
+    asyncio.run(run())
+
+
 def test_nothing_is_recorded_without_a_capture():
     c = _make_coordinator([])
     c._record_notify(coord.CHAR_UUID_AF01, b"\x31")
     assert c._capture is None
+
+
+# --- service: device selection ----------------------------------------------
+
+from homeassistant.exceptions import ServiceValidationError  # noqa: E402
+
+from isdt_air_ble import capture_service  # noqa: E402
+
+
+def _fake_coordinator(model):
+    c = object.__new__(coord.ISDTDataUpdateCoordinator)
+    c.model = model
+    return c
+
+
+def _hass(entries, devices=None):
+    devices = devices or {}
+    hass = SimpleNamespace(data={"isdt_air_ble": entries})
+    return hass, SimpleNamespace(async_get=lambda device_id: devices.get(device_id))
+
+
+def test_single_device_needs_no_selection(monkeypatch):
+    k2 = _fake_coordinator("K2 Air")
+    battair = object()  # BattAir coordinators only listen to broadcasts
+    hass, reg = _hass({"e1": k2, "e2": battair})
+    monkeypatch.setattr(capture_service.dr, "async_get", lambda h: reg)
+    assert capture_service._pick_coordinator(hass, None) is k2
+
+
+def test_several_devices_need_a_selection(monkeypatch):
+    hass, reg = _hass({"e1": _fake_coordinator("K2 Air"), "e2": _fake_coordinator("C4 Air")})
+    monkeypatch.setattr(capture_service.dr, "async_get", lambda h: reg)
+    with pytest.raises(ServiceValidationError) as err:
+        capture_service._pick_coordinator(hass, None)
+    assert err.value.translation_key == "capture_choose_device"
+
+
+def test_slot_device_resolves_to_its_charger(monkeypatch):
+    c4 = _fake_coordinator("C4 Air")
+    slot = SimpleNamespace(config_entries={"e2"})
+    hass, reg = _hass({"e1": _fake_coordinator("K2 Air"), "e2": c4}, {"slot3": slot})
+    monkeypatch.setattr(capture_service.dr, "async_get", lambda h: reg)
+    assert capture_service._pick_coordinator(hass, "slot3") is c4
+    with pytest.raises(ServiceValidationError):
+        capture_service._pick_coordinator(hass, "unknown")

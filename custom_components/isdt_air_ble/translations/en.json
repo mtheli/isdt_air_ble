@@ -284,8 +284,14 @@
     }
   },
   "exceptions": {
+    "capture_no_data": {
+      "message": "The device sent no answers during the capture. Check that it is switched on, in range and connected, then try again."
+    },
+    "capture_write_error": {
+      "message": "Could not write the capture to {path}: {error}"
+    },
     "capture_unknown_device": {
-      "message": "The selected device is not an ISDT charger or adapter that this integration connects to."
+      "message": "The selected device is not an ISDT charger or adapter that is set up and loaded. BattAir packs only broadcast and cannot be captured."
     },
     "capture_no_device": {
       "message": "No ISDT charger or adapter is set up."
