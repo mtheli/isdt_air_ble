@@ -190,7 +190,7 @@ def _setup_charger_sensors(coordinator, entities):
                 ]
             )
 
-        # A8 Air doesn't support individual cell voltage monitoring
+        # Per-cell voltages only on the balance chargers
         if supports_cell_voltages(coordinator.model):
             for cell_idx in range(16):
                 entities.append(
@@ -513,7 +513,6 @@ class ISDTC4CellVoltageSensor(ISDTC4AirSensorBase):
     _attr_device_class = SensorDeviceClass.VOLTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 3
-    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, translation_key, channel, cell_index, slot=None):
         super().__init__(

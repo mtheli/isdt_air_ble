@@ -336,10 +336,11 @@ def get_channel_count(model: str) -> int:
 def supports_cell_voltages(model: str) -> bool:
     """Whether a charger reports per-cell voltages.
 
-    The A8 Air charges single round cells per slot and has no balance
-    leads, so it never produces cell-voltage data.
+    Only the LiPo balance chargers fill the cell list of ElectricResp. The
+    round-cell and camera chargers send the list too, but all zeros (every
+    C4 Air capture), and the slot voltage is in output_voltage only.
     """
-    return "A8" not in model.upper()
+    return model in BALANCE_CHARGER_MODELS
 
 
 # Round-cell chargers whose WorkState carries the charge settings stored

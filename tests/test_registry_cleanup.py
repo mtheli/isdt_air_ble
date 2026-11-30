@@ -25,10 +25,11 @@ def _stale(unique_id, model=A8, channel_count=None):
 
 
 def test_supports_cell_voltages():
-    assert not supports_cell_voltages("A8 Air")
-    assert supports_cell_voltages("C4 Air")
-    assert supports_cell_voltages("Air 8")
-    assert supports_cell_voltages("K2 Air")
+    for model in ("Air 8", "K2 Air", "K4"):
+        assert supports_cell_voltages(model)
+    # Round-cell and camera chargers send an all-zero cell list.
+    for model in ("A8 Air", "C4 Air", "NP2 Air", "LP2 Air"):
+        assert not supports_cell_voltages(model)
 
 
 def test_a8_ghost_cell_sensors_are_stale():
@@ -65,8 +66,18 @@ def test_channels_beyond_model_count_are_stale():
 
 
 def test_cell_sensors_kept_on_models_with_cell_data():
-    assert not _stale(f"{ADDRESS}_ch0_cell0", model="C4 Air")
     assert not _stale(f"{ADDRESS}_ch0_cell15", model="Air 8")
+    for ch in range(2):
+        assert not _stale(f"{ADDRESS}_ch{ch}_cell0", model="K2 Air")
+        assert not _stale(f"{ADDRESS}_ch{ch}_cell15", model="K4")
+
+
+def test_c4air_cell_sensors_are_stale():
+    # Created disabled on every C4 Air slot before v0.16.2, never filled.
+    for ch in range(6):
+        for cell in range(16):
+            assert _stale(f"{ADDRESS}_ch{ch}_cell{cell}", model="C4 Air")
+    assert not _stale(f"{ADDRESS}_ch0_ir_mohm", model="C4 Air")
 
 
 def test_other_device_unique_ids_untouched():

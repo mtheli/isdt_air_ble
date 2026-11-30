@@ -380,3 +380,14 @@ def test_c4air_capture_reports_settings_as_is():
         assert parsed[ch]["work_current"] == 0.0
     assert parsed[0]["battery_type_str"] == "NiMH/Cd"
     assert parsed[2]["battery_type_str"] == "Auto"
+
+
+def test_c4air_cell_list_is_always_empty():
+    """The C4 Air sends the ElectricResp cell list, but all zeros, also
+    while charging. The slot voltage is in output_voltage only, which is
+    why the C4 Air gets no per-cell voltage sensors."""
+    for fixture in sorted(FIXTURES.glob("*.jsonl")):
+        parsed, _ = _replay(fixture.name)
+        for ch, data in parsed.items():
+            cells = data.get("cell_voltages") or []
+            assert all(v == 0 for v in cells), f"{fixture.name} ch{ch}: {cells}"
