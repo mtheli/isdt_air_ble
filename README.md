@@ -96,7 +96,7 @@ show_cycles: false
 | **Smart battery packs** | | |
 | BattAir packs and BattAir Plugin (BAP2/4/6) | :white_check_mark: (beta) | Community ([#15](https://github.com/mtheli/isdt_air_ble/issues/15), captures) |
 
-Other BLE-enabled ISDT devices using the same protocol may also work. The integration auto-detects the model from the Bluetooth advertisement and creates one sub-device per slot or port (6 for the C4 Air, 8 for the A8 Air, 2 for the NP2 Air, 1 pack with per-cell voltages for the Air 8, 2 for the K2 Air and K4, 8 USB ports for the MASS2, the wireless pad and 4 USB ports for the Power 200), with only the entities the model supports. If your model works, please [let me know](https://github.com/mtheli/isdt_air_ble/issues) so I can add it to the list!
+Other BLE-enabled ISDT devices using the same protocol may also work. The integration auto-detects the model from the Bluetooth advertisement and creates one sub-device per slot or port (6 for the C4 Air, 8 for the A8 Air, 2 for the NP2 Air, 1 pack with per-cell voltages for the Air 8, 2 for the K2 Air and K4, 8 USB ports for the MASS2, the wireless pad and 4 USB ports for the Power 200), with only the entities the model supports. If your model works, please [let me know](https://github.com/mtheli/isdt_air_ble/issues) so I can add it to the list! If your model is listed but an entity shows a wrong value or is missing, a [capture](#sending-a-capture) helps to find out why.
 
 ---
 
