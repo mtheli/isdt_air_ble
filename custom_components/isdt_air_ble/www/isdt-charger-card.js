@@ -191,7 +191,7 @@ function $6770c3493bdef5a7$export$c042bcc40faacfc(tr, s) {
 
 
 // Written by the release sync script (isdt_air_ble scripts/sync_card.sh).
-const $8ee5ce714273e53b$export$d5e7ce6d07daf10f = "0.16.1";
+const $8ee5ce714273e53b$export$d5e7ce6d07daf10f = "0.17.0";
 const $8ee5ce714273e53b$export$9b657414b7dffe40 = "bundled";
 
 
@@ -2600,8 +2600,11 @@ class $9a3262f48b2f355e$export$fda68d6dc0a4d865 extends HTMLElement {
 
     .cells-grid { display: grid; gap: 4px; }
     .cell-cell {
-      background: rgba(255,255,255,0.7);
-      border: 1px solid rgba(0,0,0,0.07);
+      /* Theme-aware: a fixed white chip put the light dark-theme text on
+         a light background. */
+      background: var(--card-background-color, #fff);
+      background: color-mix(in srgb, var(--card-background-color, #fff) 70%, transparent);
+      border: 1px solid var(--divider-color, rgba(0,0,0,0.07));
       border-radius: 6px;
       padding: 16px 4px;
       text-align: center;
@@ -2640,6 +2643,10 @@ class $9a3262f48b2f355e$export$fda68d6dc0a4d865 extends HTMLElement {
       align-items: center; justify-content: center;
       gap: 4px; text-align: center;
     }
+    /* In the pack tile the badge sits in the info column above the
+       percentage. Absolute top-right overlapped the number whenever the
+       column was not taller than the badge plus the number (no cells). */
+    .pack-info .status-badge { position: static; white-space: nowrap; }
     .pack-pct {
       display: flex; align-items: baseline; line-height: 1;
       font-variant-numeric: tabular-nums;
