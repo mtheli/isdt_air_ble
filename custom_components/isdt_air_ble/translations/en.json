@@ -284,6 +284,18 @@
     }
   },
   "exceptions": {
+    "capture_unknown_device": {
+      "message": "The selected device is not an ISDT charger or adapter that this integration connects to."
+    },
+    "capture_no_device": {
+      "message": "No ISDT charger or adapter is set up."
+    },
+    "capture_choose_device": {
+      "message": "More than one ISDT charger or adapter is set up, select the device to capture."
+    },
+    "capture_busy": {
+      "message": "A capture of this device is already running."
+    },
     "not_a_schedule": {
       "message": "{entity_id} is not a schedule. Pick the Quiet hours switch or a port's Scheduled output switch."
     }
@@ -321,6 +333,24 @@
         "enabled": {
           "name": "Enabled",
           "description": "Switch the schedule on or off. Unchanged if left out."
+        }
+      }
+    },
+    "capture": {
+      "name": "Capture protocol data",
+      "description": "Records the requests the integration sends to an ISDT charger or adapter and the device's answers for a while, and saves them as a file in the Home Assistant config folder, ready to attach to a GitHub issue. The Bluetooth address, the pairing key and the serial number are replaced. The device keeps working normally during the capture.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The charger or adapter to capture. Can be left out if only one is set up."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long to record, in seconds."
+        },
+        "label": {
+          "name": "Label",
+          "description": "Short note for the file name, for example what is connected."
         }
       }
     }

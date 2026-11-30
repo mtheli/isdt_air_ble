@@ -284,6 +284,18 @@
     }
   },
   "exceptions": {
+    "capture_unknown_device": {
+      "message": "Das gewählte Gerät ist kein ISDT-Ladegerät oder -Netzteil, mit dem sich diese Integration verbindet."
+    },
+    "capture_no_device": {
+      "message": "Es ist kein ISDT-Ladegerät oder -Netzteil eingerichtet."
+    },
+    "capture_choose_device": {
+      "message": "Es ist mehr als ein ISDT-Ladegerät oder -Netzteil eingerichtet, bitte das Gerät auswählen."
+    },
+    "capture_busy": {
+      "message": "Für dieses Gerät läuft bereits eine Aufzeichnung."
+    },
     "not_a_schedule": {
       "message": "{entity_id} ist kein Zeitplan. Wähle den Schalter Ruhezeit oder den Schalter Geplante Ausgabe eines Ports."
     }
@@ -321,6 +333,24 @@
         "enabled": {
           "name": "Aktiv",
           "description": "Schaltet den Zeitplan ein oder aus. Bleibt unverändert, wenn leer."
+        }
+      }
+    },
+    "capture": {
+      "name": "Protokolldaten aufzeichnen",
+      "description": "Zeichnet eine Zeit lang die Anfragen der Integration an ein ISDT-Ladegerät oder -Netzteil und dessen Antworten auf und speichert sie als Datei im Home-Assistant-Konfigurationsordner, bereit zum Anhängen an ein GitHub-Issue. Bluetooth-Adresse, Kopplungsschlüssel und Seriennummer werden ersetzt. Das Gerät läuft während der Aufzeichnung normal weiter.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Das Ladegerät oder Netzteil, das aufgezeichnet werden soll. Kann weggelassen werden, wenn nur eines eingerichtet ist."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange aufgezeichnet wird, in Sekunden."
+        },
+        "label": {
+          "name": "Bezeichnung",
+          "description": "Kurze Notiz für den Dateinamen, zum Beispiel was angeschlossen ist."
         }
       }
     }

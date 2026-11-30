@@ -41,6 +41,7 @@ from .const import (
 )
 from .battair import BATTAIR_MANUFACTURER_ID, decode_advert, default_title, legacy_title
 from .battair_coordinator import BattAirCoordinator
+from .capture_service import async_register_capture_service
 from .coordinator import ISDTDataUpdateCoordinator
 from .frontend import (
     async_ensure_card_resource,
@@ -68,6 +69,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the component (once per run, independent of entries)."""
     # Serve the bundled Lovelace card on every dashboard.
     await async_register_card(hass)
+    async_register_capture_service(hass)
     return True
 
 

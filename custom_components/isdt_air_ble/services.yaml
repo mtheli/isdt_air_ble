@@ -28,3 +28,22 @@ set_schedule:
     enabled:
       selector:
         boolean:
+
+capture:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: isdt_air_ble
+    duration:
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 300
+          unit_of_measurement: s
+          mode: box
+    label:
+      example: "2 packs charging"
+      selector:
+        text:

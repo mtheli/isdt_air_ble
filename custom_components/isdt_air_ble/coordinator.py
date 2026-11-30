@@ -30,6 +30,7 @@ from .const import (
     BIND_STATUS,
     CHAR_UUID_AF01,
     CHAR_UUID_AF02,
+    ISDT_MANUFACTURER_ID,
     CMD_ALARM_TONE_REQ,
     CMD_ALARM_TONE_SET,
     CMD_BIND_REQ,
@@ -80,11 +81,18 @@ from .parser import (
     parse_mass2_responses,
     parse_ps200_responses,
 )
+from .capture import CaptureRecorder
 from .watchdog import ResponseStall, ResponseWatchdog
 
 _LOGGER = logging.getLogger(__name__)
 _RAW_LOGGER = logging.getLogger(__name__ + ".raw")
 _RAW_LOGGER.setLevel(logging.WARNING)  # silent unless explicitly enabled
+
+_CHAR_SHORT = {CHAR_UUID_AF01: "AF01", CHAR_UUID_AF02: "AF02"}
+
+
+class CaptureBusy(HomeAssistantError):
+    """A capture of this device is already running."""
 
 # Backoff limits for reconnection attempts
 _BACKOFF_MIN = 5
@@ -177,6 +185,11 @@ def _build_adapter_command_list(protocol: AdapterProtocol) -> list[bytearray]:
 
 class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
     """Coordinator that keeps a persistent BLE connection to an ISDT device."""
+
+    # Active protocol capture (capture action), None when idle
+    _capture: CaptureRecorder | None = None
+    # Last HardwareInfoResp, so a capture started later can include it
+    _hw_info_raw: bytes | None = None
 
     def __init__(
         self,
@@ -591,7 +604,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         started = time.monotonic()
         self._response_event.clear()
         await self._gatt(
-            self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+            self._write(CHAR_UUID_AF01, cmd),
             "command write",
         )
 
@@ -619,6 +632,59 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         remaining = min_spacing - (time.monotonic() - started)
         if remaining > 0:
             await asyncio.sleep(remaining)
+
+    def _write(self, char_uuid: str, cmd: bytes | bytearray):
+        """Write a request without response; recorded while a capture runs.
+
+        Recorded before the write is sent: the answer can arrive before the
+        write call returns, and a capture must keep request before answer.
+        """
+        if self._capture is not None:
+            self._capture.write(_CHAR_SHORT[char_uuid], bytes(cmd))
+        return self._client.write_gatt_char(char_uuid, cmd, response=False)
+
+    def _record_notify(self, char_uuid: str, data: bytes) -> None:
+        if self._capture is not None:
+            self._capture.notify(_CHAR_SHORT[char_uuid], bytes(data))
+
+    @property
+    def capture_active(self) -> bool:
+        return self._capture is not None
+
+    async def async_capture(
+        self, duration: float, label: str, integration_version: str | None = None
+    ) -> CaptureRecorder:
+        """Record requests and answers for ``duration`` seconds.
+
+        The live loop keeps running unchanged; the capture only listens.
+        A reconnect during the capture is recorded too (bind, hardware
+        info), with the bind UUID replaced.
+        """
+        if self._capture is not None:
+            raise CaptureBusy
+        service_info = bluetooth.async_last_service_info(
+            self.hass, self.address, connectable=True
+        )
+        mfr_data = None
+        if service_info is not None:
+            mfr_data = service_info.manufacturer_data.get(ISDT_MANUFACTURER_ID)
+        recorder = CaptureRecorder(
+            label=label,
+            model=self.model,
+            model_id=self.model_id,
+            manufacturer_data=mfr_data,
+            channels=self.channel_count,
+            integration_version=integration_version,
+            hardware_info=self._hw_info_raw,
+        )
+        recorder.event("connect", connected=self.connected)
+        self._capture = recorder
+        try:
+            await asyncio.sleep(duration)
+        finally:
+            self._capture = None
+        recorder.event("done", connected=self.connected)
+        return recorder
 
     def _on_response(self) -> None:
         """Note that a response arrived (called from notification handlers)."""
@@ -938,9 +1004,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             ):
                 _LOGGER.debug("Sending MASS2 SettingsReq")
                 await self._gatt(
-                    self._client.write_gatt_char(
-                        CHAR_UUID_AF01, CMD_MASS2_SETTINGS_REQ, response=False
-                    ),
+                    self._write(CHAR_UUID_AF01, CMD_MASS2_SETTINGS_REQ),
                     "settings request",
                 )
                 self._mass2_settings_requested = True
@@ -951,9 +1015,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             ):
                 _LOGGER.debug("Sending MASS2 USB schedules request")
                 await self._gatt(
-                    self._client.write_gatt_char(
-                        CHAR_UUID_AF01, CMD_MASS2_USB_SCHEDULES_REQ, response=False
-                    ),
+                    self._write(CHAR_UUID_AF01, CMD_MASS2_USB_SCHEDULES_REQ),
                     "USB schedules request",
                 )
                 self._mass2_usb_schedules_requested = True
@@ -1007,6 +1069,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
 
         def notification_callback(sender, data):
             _RAW_LOGGER.debug("Notification received (%d bytes): %s", len(data), data.hex(" "))
+            self._record_notify(CHAR_UUID_AF01, data)
             if self.device_type == DeviceType.ADAPTER:
                 self._handle_adapter_notification(data)
             else:
@@ -1146,6 +1209,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
 
         def af02_callback(sender, data):
             _LOGGER.debug("AF02 bind response (%d bytes): %s", len(data), data.hex(" "))
+            self._record_notify(CHAR_UUID_AF02, data)
             try:
                 bind_response.put_nowait(data)
             except asyncio.QueueFull:
@@ -1167,7 +1231,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             )
             _LOGGER.debug("Sending BindReq on AF02: %s", cmd.hex(" "))
             await self._gatt(
-                self._client.write_gatt_char(CHAR_UUID_AF02, cmd, response=False),
+                self._write(CHAR_UUID_AF02, cmd),
                 "bind request",
             )
 
@@ -1298,7 +1362,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             task_type = 0x01 if enable else 0x00
             cmd = CMD_ALARM_TONE_SET + bytearray([task_type])
             await self._gatt(
-                self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+                self._write(CHAR_UUID_AF01, cmd),
                 "alarm tone write",
             )
             self._alarm_tone_on = enable
@@ -1325,7 +1389,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             cmd = build_mass2_settings_set_req(new_settings)
             _LOGGER.debug("Sending MASS2 SettingsSetReq: %s", cmd.hex(" "))
             await self._gatt(
-                self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+                self._write(CHAR_UUID_AF01, cmd),
                 "settings write",
             )
 
@@ -1360,7 +1424,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         cmd = build_mass2_usb_schedules_set_req(schedules)
         _LOGGER.debug("Sending MASS2 USB schedules: %s", cmd.hex(" "))
         await self._gatt(
-            self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+            self._write(CHAR_UUID_AF01, cmd),
             "USB schedules write",
         )
 
@@ -1397,7 +1461,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             cmd = build_mass2_force_on_req(port)
             _LOGGER.debug("Sending MASS2 force-on: %s", cmd.hex(" "))
             await self._gatt(
-                self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+                self._write(CHAR_UUID_AF01, cmd),
                 "force-on write",
             )
 
@@ -1438,7 +1502,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         cmd = build_mass2_set_time_req(now, offset_hours, is_24h=True)
         try:
             await self._gatt(
-                self._client.write_gatt_char(CHAR_UUID_AF01, cmd, response=False),
+                self._write(CHAR_UUID_AF01, cmd),
                 "set-time write",
             )
             _LOGGER.debug(
@@ -1489,6 +1553,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
 
         def hw_notification_callback(sender, data):
             _LOGGER.debug("AF02 notification (%d bytes): %s", len(data), data.hex(" "))
+            self._record_notify(CHAR_UUID_AF02, data)
             try:
                 hw_response.put_nowait(data)
             except asyncio.QueueFull:
@@ -1505,9 +1570,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
 
             _LOGGER.debug("Sending HardwareInfoReq on AF02: %s", CMD_HARDWARE_INFO_REQ.hex(" "))
             await self._gatt(
-                self._client.write_gatt_char(
-                    CHAR_UUID_AF02, CMD_HARDWARE_INFO_REQ, response=False
-                ),
+                self._write(CHAR_UUID_AF02, CMD_HARDWARE_INFO_REQ),
                 "hardware info request",
             )
 
@@ -1518,6 +1581,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                     len(data),
                     data.hex(" "),
                 )
+                self._hw_info_raw = bytes(data)
                 result = parse_hardware_info(data)
                 if result:
                     self.hw_version, self.sw_version, self.serial_number = result

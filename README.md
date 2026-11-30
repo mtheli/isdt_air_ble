@@ -26,6 +26,7 @@ Supports round-cell chargers (**C4 Air**, **A8 Air**), the **NP2 Air** camera ba
 - [Configuration](#configuration)
 - [Blueprints](#blueprints)
   - [Charging Completion](#charging-completion)
+- [Sending a capture](#sending-a-capture)
 - [BLE Protocol](#ble-protocol)
 - [Related Projects](#related-projects)
 
@@ -324,6 +325,19 @@ Or import it manually using the following URL:
 ```text
 https://raw.githubusercontent.com/mtheli/isdt_air_ble/master/blueprints/automation/charging_complete.yaml
 ```
+
+## Sending a capture
+
+For a new model, or when a value looks wrong, a capture of what the device sends helps more than a screenshot. Run the action `isdt_air_ble.capture` while the device is connected (**Developer Tools → Actions**), pick the charger or adapter and, if you like, add a label such as `2 packs charging`. Polling goes on as usual. After 60 seconds (adjustable up to 300) the action saves `isdt_capture_<model>_<label>_<time>.jsonl` in your Home Assistant config folder, ready to attach to an issue.
+
+```yaml
+action: isdt_air_ble.capture
+data:
+  device_id: <your charger>
+  label: 2 packs charging
+```
+
+The file holds the requests the integration sent and the device's answers, plus the model ID from the Bluetooth advertisement. The Bluetooth address, the pairing key and the serial number are replaced.
 
 ## BLE Protocol
 
