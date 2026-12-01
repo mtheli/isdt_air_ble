@@ -14,6 +14,8 @@ after the Air 8 / K2 Air refactor — in particular that:
 from __future__ import annotations
 
 import json
+
+import pytest
 from pathlib import Path
 
 from isdt_air_ble.parser import parse_charger_responses
@@ -391,3 +393,71 @@ def test_c4air_cell_list_is_always_empty():
         for ch, data in parsed.items():
             cells = data.get("cell_voltages") or []
             assert all(v == 0 for v in cells), f"{fixture.name} ch{ch}: {cells}"
+
+
+# ``reversed_then_charging.jsonl``: slot 3 (channel 2) empty until
+# 21:04:21, a NiMH cell inserted the wrong way round until 21:04:52, then
+# the right way round (charging from 21:04:54); slot 4 (channel 3) gets a
+# second cell at about 21:05:12. Captured with the capture action.
+REVERSED = "reversed_then_charging.jsonl"
+
+
+def _replay_window(fixture: str, start: str, end: str):
+    """Replay only the notifications between two times (HH:MM:SS)."""
+    raw: list[bytes] = []
+    for line in (FIXTURES / fixture).read_text().splitlines():
+        event = json.loads(line)
+        if event.get("kind") != "notify" or event.get("char") != "AF01":
+            continue
+        if start <= event["t"][11:19] <= end:
+            raw.append(bytes.fromhex(event["hex"].replace(" ", "")))
+    parsed, _ = parse_charger_responses(raw, num_channels=6, model="C4 Air")
+    return parsed
+
+
+def test_c4air_reversed_cell_looks_like_an_empty_slot():
+    """The C4 Air reports a reversed cell exactly like an empty slot: no
+    work state, no error code, no IR, and the slot's idle reading of about
+    0.37 V. Its LEDs blink, but nothing of it goes over Bluetooth, so the
+    integration can't raise an alarm for it — and must not read the idle
+    voltage as an inserted battery either."""
+    reversed_ = _replay_window(REVERSED, "21:04:22", "21:04:52")
+    empty = _replay_window(REVERSED, "21:04:00", "21:04:20")
+    ch = 2
+    for parsed in (reversed_, empty):
+        assert parsed[ch]["work_state"] == 0
+        assert parsed[ch]["work_state_str"] == "idle"
+        assert parsed[ch]["error_code"] == 0
+        assert parsed[ch]["capacity_percentage"] == 0
+        assert parsed[ch]["ir_mohm"] is None
+    # Same as the slot next to it, which stays empty the whole time.
+    for key in ("work_state", "error_code", "capacity_done", "work_period_ms", "ir_mohm"):
+        assert reversed_[ch][key] == reversed_[3][key], key
+
+
+def test_c4air_charge_start_after_the_cell_is_turned_round():
+    """Turned the right way round, the slot charges at once (pre-charge,
+    then charging) and counts its time and capacity; slot 4, still empty
+    then, stays idle."""
+    parsed = _replay_window(REVERSED, "21:04:54", "21:05:00")
+    assert parsed[2]["work_state"] in (1, 2)
+    assert parsed[2]["work_state_str"] == "charging"
+    assert parsed[2]["battery_type_str"] == "NiMH/Cd"
+    assert parsed[2]["error_code"] == 0
+    assert parsed[3]["work_state_str"] == "idle"
+
+    later = _replay_window(REVERSED, "21:05:15", "21:05:22")
+    assert later[2]["work_state"] == 3
+    assert later[2]["capacity_done"] >= 1
+    assert later[2]["work_period_ms"] > parsed[2]["work_period_ms"]
+
+
+def test_c4air_ir_unknown_until_first_measured():
+    """The charger measures the internal resistance only after about 20 s
+    of charging. Until then IRResp carries 0, which must stay "unknown"
+    rather than become 0 mΩ; the first value then comes in 0.1 mΩ steps."""
+    first_seconds = _replay_window(REVERSED, "21:04:54", "21:05:10")
+    assert first_seconds[2]["ir_mohm"] is None
+
+    measured = _replay_window(REVERSED, "21:05:17", "21:05:22")
+    assert measured[2]["ir_mohm"] == pytest.approx(28.1, abs=1.0)

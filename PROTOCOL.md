@@ -321,6 +321,8 @@ Number of cells is derived from response length:
 - else → (length − 3) / 2
 
 Values of 0 or ≥ 10000 (1000 mΩ) are treated as invalid / no cell present.
+The C4 Air also sends 0 for the first ~20 s of a charge, until it has measured
+the cell (`tests/fixtures/c4air/reversed_then_charging.jsonl`).
 
 ## Device Discovery
 
@@ -444,3 +446,10 @@ input voltage/current is the same on all channels, as on the C4 Air.
   charge termination. The charger monitors for a small voltage drop (configurable 3–12 mV)
   indicating a full battery. An optional capacity limit (1000–4000 mAh) serves as a
   secondary safety cutoff.
+
+- **Reversed cell (C4 Air):** A cell inserted the wrong way round is reported exactly like
+  an empty slot: WorkState 0, error code 0, IR 0 and the slot's idle reading of about
+  0.37 V in ElectricResp. The charger only blinks its status and slot LEDs; nothing of it
+  goes over Bluetooth, so the integration can't show it. Verified on firmware 2.0 in
+  `tests/fixtures/c4air/reversed_then_charging.jsonl` (slot 3 reversed for 30 s, then
+  charging).
