@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 
 from bleak import BleakClient
-from bleak_retry_connector import establish_connection
+from bleak_retry_connector import clear_cache, establish_connection
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothCallbackMatcher
@@ -93,6 +93,23 @@ _CHAR_SHORT = {CHAR_UUID_AF01: "AF01", CHAR_UUID_AF02: "AF02"}
 
 class CaptureBusy(HomeAssistantError):
     """A capture of this device is already running."""
+
+
+class NotifyAcquired(Exception):
+    """BlueZ refuses to subscribe because the notify is still acquired.
+
+    BlueZ answers StartNotify with NotPermitted "Notify acquired" while an
+    earlier AcquireNotify on the characteristic was never released. That
+    state sits on the BlueZ device object and survives reconnects and Home
+    Assistant restarts, so retrying only repeats the failure (once seen
+    for 13 hours, reconnecting every 10 s). Removing the device from BlueZ
+    drops it.
+    """
+
+
+def _is_notify_acquired(err: BaseException) -> bool:
+    """Return True for BlueZ's NotPermitted "Notify acquired" error."""
+    return "notify acquired" in str(err).lower()
 
 # Backoff limits for reconnection attempts
 _BACKOFF_MIN = 5
@@ -238,6 +255,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         self.sw_version: str | None = None
         self.serial_number: str | None = None
         self._hw_info_fetched = False
+        self._hw_info_failed_this_link = False
         self._device_registry_updated = False
 
         # Alarm tone state (charger only)
@@ -547,6 +565,21 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 self._begin_stall_grace()
                 await self._disconnect()
                 await asyncio.sleep(cooldown)
+            except NotifyAcquired as err:
+                await self._disconnect()
+                cleared = await clear_cache(self.address)
+                _LOGGER.warning(
+                    "%s: BlueZ still holds an old notification (%s) – "
+                    "%s, reconnecting in %ds",
+                    self.address,
+                    err,
+                    "removed the device from BlueZ"
+                    if cleared
+                    else "could not remove the device from BlueZ",
+                    backoff,
+                )
+                await self._wait_before_reconnect(backoff)
+                backoff = min(backoff * 2, _BACKOFF_MAX)
             except Exception as err:
                 _LOGGER.warning(
                     "Live monitoring error: %s: %s – waiting %ds before reconnect",
@@ -555,15 +588,17 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                     backoff,
                 )
                 await self._disconnect()
-                self._device_available.clear()
-                try:
-                    await asyncio.wait_for(
-                        self._device_available.wait(), timeout=backoff
-                    )
-                    _LOGGER.debug("Device advertisement received, reconnecting now")
-                except asyncio.TimeoutError:
-                    pass
+                await self._wait_before_reconnect(backoff)
                 backoff = min(backoff * 2, _BACKOFF_MAX)
+
+    async def _wait_before_reconnect(self, backoff: float) -> None:
+        """Wait up to backoff seconds, or until the device advertises again."""
+        self._device_available.clear()
+        try:
+            await asyncio.wait_for(self._device_available.wait(), timeout=backoff)
+            _LOGGER.debug("Device advertisement received, reconnecting now")
+        except asyncio.TimeoutError:
+            pass
 
     def _next_stall_cooldown(self) -> float:
         """Return the wait before reconnecting and count the stall."""
@@ -774,7 +809,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 self._alarm_tone_on = alarm_tone_on
 
         # Fetch hardware info if not yet done
-        if not self._hw_info_fetched:
+        if not self._hw_info_fetched and not self._hw_info_failed_this_link:
             await self._fetch_hardware_info()
 
         # Update device registry once when hw info is available
@@ -988,6 +1023,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             self._mass2_settings_requested = False
             self._mass2_usb_schedules_requested = False
             self._charger_hold.reset()
+            self._hw_info_failed_this_link = False
             await asyncio.sleep(1.0)
 
             await self._setup_notifications()
@@ -1039,6 +1075,10 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             if self.adapter_protocol == AdapterProtocol.MASS2:
                 await self._send_mass2_set_time()
 
+        except NotifyAcquired:
+            # Logged by the live loop, which also clears the BlueZ state.
+            await self._disconnect()
+            raise
         except Exception as err:
             _LOGGER.warning(
                 "Failed to connect to %s: %s: %s",
@@ -1273,6 +1313,8 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         except ResponseStall:
             raise
         except Exception as err:
+            if _is_notify_acquired(err):
+                raise NotifyAcquired(f"bind request: {err}") from err
             _LOGGER.warning("Failed to send bind request: %s", err)
 
         finally:
@@ -1610,6 +1652,10 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         except ResponseStall:
             raise
         except Exception as err:
+            if _is_notify_acquired(err):
+                raise NotifyAcquired(f"hardware info: {err}") from err
+            # Retried after the next connect, not on every poll cycle.
+            self._hw_info_failed_this_link = True
             _LOGGER.warning("Failed to fetch hardware info: %s", err)
 
         finally:
