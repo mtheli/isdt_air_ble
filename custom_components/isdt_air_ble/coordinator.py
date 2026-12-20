@@ -113,6 +113,10 @@ def _is_notify_acquired(err: BaseException) -> bool:
 
 # Backoff limits for reconnection attempts
 _BACKOFF_MIN = 5
+# RemoveDevice attempts per "Notify acquired" episode before giving up on it
+_NOTIFY_ACQUIRED_MAX_REMOVALS = 3
+# Retry a failed hardware info request after this long on a stable link
+_HW_INFO_RETRY = 300.0
 _BACKOFF_MAX = 300
 # Warn once when the device has not advertised for this long, so the gap
 # shows up in the log at the default level.
@@ -255,7 +259,8 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         self.sw_version: str | None = None
         self.serial_number: str | None = None
         self._hw_info_fetched = False
-        self._hw_info_failed_this_link = False
+        self._hw_info_retry_at = 0.0
+        self._notify_acquired_streak = 0
         self._device_registry_updated = False
 
         # Alarm tone state (charger only)
@@ -567,16 +572,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 await asyncio.sleep(cooldown)
             except NotifyAcquired as err:
                 await self._disconnect()
-                cleared = await clear_cache(self.address)
-                _LOGGER.warning(
-                    "%s: BlueZ still holds an old notification (%s) – "
-                    "%s, reconnecting on the next advertisement",
-                    self.address,
-                    err,
-                    "removed the device from BlueZ"
-                    if cleared
-                    else "could not remove the device from BlueZ",
-                )
+                await self._recover_notify_acquired(err)
                 # No growing backoff: removing the device clears the state,
                 # so reconnect as soon as it advertises again.
                 await self._wait_before_reconnect(_BACKOFF_MIN)
@@ -590,6 +586,58 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._disconnect()
                 await self._wait_before_reconnect(backoff)
                 backoff = min(backoff * 2, _BACKOFF_MAX)
+
+    async def _recover_notify_acquired(self, err: NotifyAcquired) -> None:
+        """Remove the device from BlueZ to drop a stale notify acquire.
+
+        clear_cache only sends RemoveDevice, it cannot confirm the removal.
+        If the error persists after a few tries, stop removing the device
+        and keep reconnecting quietly: one warning per episode, not one
+        per attempt.
+        """
+        self._notify_acquired_streak += 1
+        streak = self._notify_acquired_streak
+        if streak <= _NOTIFY_ACQUIRED_MAX_REMOVALS:
+            sent = await clear_cache(self.address)
+            action = (
+                "sent RemoveDevice to BlueZ"
+                if sent
+                else "could not remove the device from BlueZ"
+            )
+        else:
+            action = "not removing the device again"
+        if streak == 1:
+            _LOGGER.warning(
+                "%s: BlueZ still holds an old notification (%s) – %s, "
+                "reconnecting on the next advertisement",
+                self.address,
+                err,
+                action,
+            )
+        elif streak == _NOTIFY_ACQUIRED_MAX_REMOVALS + 1:
+            _LOGGER.warning(
+                "%s: BlueZ still holds an old notification after %d removals "
+                "– restarting Bluetooth on the host may be needed; "
+                "still reconnecting",
+                self.address,
+                _NOTIFY_ACQUIRED_MAX_REMOVALS,
+            )
+        else:
+            _LOGGER.debug(
+                "%s: notify still acquired (attempt %d): %s – %s",
+                self.address,
+                streak,
+                err,
+                action,
+            )
+
+    def _has_write_without_response(self) -> bool:
+        """Return True if a characteristic offers write-without-response."""
+        try:
+            chars = list(self._client.services.characteristics.values())
+        except Exception:  # noqa: BLE001 - no services, no MTU acquire
+            return False
+        return any("write-without-response" in c.properties for c in chars)
 
     async def _wait_before_reconnect(self, backoff: float) -> None:
         """Wait up to backoff seconds, or until the device advertises again."""
@@ -809,7 +857,7 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 self._alarm_tone_on = alarm_tone_on
 
         # Fetch hardware info if not yet done
-        if not self._hw_info_fetched and not self._hw_info_failed_this_link:
+        if not self._hw_info_fetched and time.monotonic() >= self._hw_info_retry_at:
             await self._fetch_hardware_info()
 
         # Update device registry once when hw info is available
@@ -1003,16 +1051,30 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             # fragments. The protocol requests MTU=240; under BlueZ
             # we have to trigger negotiation explicitly via _acquire_mtu()
             # (otherwise BlueZ keeps the default 23-byte MTU).
+            #
+            # Only when a characteristic offers write-without-response:
+            # bleak then uses AcquireWrite. Without one it falls back to
+            # AcquireNotify on some notify characteristic (AF02 included),
+            # and if that times out BlueZ keeps the half-done acquire on the
+            # device object; every later subscribe then fails with "Notify
+            # acquired" until the device is removed from BlueZ. Fragmented
+            # frames are reassembled anyway.
             backend = getattr(self._client, "_backend", None)
             if backend is not None and hasattr(backend, "_acquire_mtu"):
-                try:
-                    await self._gatt(backend._acquire_mtu(), "MTU exchange")
-                except ResponseStall:
-                    raise
-                except Exception as err:
-                    _LOGGER.debug("MTU negotiation failed: %s", err)
+                if self._has_write_without_response():
+                    try:
+                        await self._gatt(backend._acquire_mtu(), "MTU exchange")
+                    except ResponseStall:
+                        raise
+                    except Exception as err:
+                        _LOGGER.debug("MTU negotiation failed: %s", err)
+                else:
+                    _LOGGER.debug(
+                        "No write-without-response characteristic, "
+                        "skipping MTU acquire"
+                    )
 
-            mtu = getattr(self._client, "mtu_size", None)
+            mtu = getattr(backend, "_mtu_size", None)
             _LOGGER.debug(
                 "Connected, services available: %d, MTU=%s",
                 len(self._client.services.services),
@@ -1023,13 +1085,14 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
             self._mass2_settings_requested = False
             self._mass2_usb_schedules_requested = False
             self._charger_hold.reset()
-            self._hw_info_failed_this_link = False
+            self._hw_info_retry_at = 0.0
             await asyncio.sleep(1.0)
 
             await self._setup_notifications()
             await self._send_bind_request()
             self._connected = True
             self._clear_stall_grace()
+            self._notify_acquired_streak = 0
             # Push the first cycle after every connect, even when the values
             # equal the last push from before the drop: the entities went
             # unavailable on disconnect and only a push brings them back.
@@ -1654,8 +1717,9 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as err:
             if _is_notify_acquired(err):
                 raise NotifyAcquired(f"hardware info: {err}") from err
-            # Retried after the next connect, not on every poll cycle.
-            self._hw_info_failed_this_link = True
+            # Retried after the next connect or after _HW_INFO_RETRY,
+            # not on every poll cycle.
+            self._hw_info_retry_at = time.monotonic() + _HW_INFO_RETRY
             _LOGGER.warning("Failed to fetch hardware info: %s", err)
 
         finally:
