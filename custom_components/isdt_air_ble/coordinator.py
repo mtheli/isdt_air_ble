@@ -570,16 +570,16 @@ class ISDTDataUpdateCoordinator(DataUpdateCoordinator):
                 cleared = await clear_cache(self.address)
                 _LOGGER.warning(
                     "%s: BlueZ still holds an old notification (%s) – "
-                    "%s, reconnecting in %ds",
+                    "%s, reconnecting on the next advertisement",
                     self.address,
                     err,
                     "removed the device from BlueZ"
                     if cleared
                     else "could not remove the device from BlueZ",
-                    backoff,
                 )
-                await self._wait_before_reconnect(backoff)
-                backoff = min(backoff * 2, _BACKOFF_MAX)
+                # No growing backoff: removing the device clears the state,
+                # so reconnect as soon as it advertises again.
+                await self._wait_before_reconnect(_BACKOFF_MIN)
             except Exception as err:
                 _LOGGER.warning(
                     "Live monitoring error: %s: %s – waiting %ds before reconnect",

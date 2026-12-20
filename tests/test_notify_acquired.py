@@ -100,7 +100,7 @@ def test_live_loop_removes_device_from_bluez(monkeypatch):
 
         async def fake_connect(device):
             events.append("connect")
-            if events.count("connect") == 1:
+            if events.count("connect") <= 2:
                 raise coord.NotifyAcquired(f"bind request: {_ACQUIRED}")
             raise asyncio.CancelledError
 
@@ -128,12 +128,13 @@ def test_live_loop_removes_device_from_bluez(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await c._live_monitoring_loop()
 
-        assert events == [
+        # The wait does not grow between attempts.
+        attempt = [
             "connect",
             "disconnect",
             ("clear_cache", c.address),
             ("wait", coord._BACKOFF_MIN),
-            "connect",
         ]
+        assert events == attempt * 2 + ["connect"]
 
     asyncio.run(run())
